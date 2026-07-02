@@ -1,3 +1,4 @@
+// server.js
 const express = require('express');
 const mongoose = require('mongoose');
 const bodyParser = require('body-parser');
@@ -5,13 +6,13 @@ const path = require('path');
 const User = require('./models/User');
 const PDFDocument = require('pdfkit');
 const session = require('express-session');
-const axios = require('axios'); // ✅ for M-Pesa API calls
+const axios = require('axios');
 
 const app = express();
 
 // Middleware
 app.use(bodyParser.urlencoded({ extended: true }));
-app.use(bodyParser.json()); // ✅ allow JSON for payment requests
+app.use(bodyParser.json());
 app.use(express.static(path.join(__dirname, '../frontend')));
 app.use(session({
   secret: 'yourSecretKey',
@@ -19,41 +20,27 @@ app.use(session({
   saveUninitialized: true
 }));
 
-// ✅ MongoDB connection
-mongoose.connect('mongodb://127.0.0.1:27017/certificationDB')
+// ✅ MongoDB Atlas connection (replace with your Atlas URI)
+mongoose.connect(process.env.MONGO_URI || 'mongodb+srv://<username>:<password>@cluster0.mongodb.net/certificationDB')
   .then(() => console.log("✅ MongoDB Connected"))
   .catch(err => console.error("❌ MongoDB connection error:", err));
 
-// Default route → show login page
+// Root route → simple text to avoid missing index.html error
 app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, '../frontend/index.html'));
+  res.send("🚀 Backend running successfully on Render");
 });
 
 // Register route
 app.post('/register', async (req, res) => {
   const { fullname, phone, email, password, specialization } = req.body;
-
   try {
     const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.send('⚠️ User already registered with this email.');
-    }
+    if (existingUser) return res.send('⚠️ User already registered with this email.');
 
     const user = new User({ fullname, phone, email, password, specialization });
     await user.save();
 
-    res.send(`
-      <html>
-        <head>
-          <meta http-equiv="refresh" content="3;url=/index.html" />
-        </head>
-        <body style="font-family:Arial; text-align:center; margin-top:50px;">
-          <h2 style="color:green;">✅ Registration successful!</h2>
-          <p>You will be redirected to the login page in 3 seconds...</p>
-          <p>If not, <a href="/index.html">click here</a>.</p>
-        </body>
-      </html>
-    `);
+    res.send("✅ Registration successful! Please login.");
   } catch (err) {
     console.error(err);
     res.status(500).send('❌ Error registering user.');
@@ -63,35 +50,30 @@ app.post('/register', async (req, res) => {
 // Login route
 app.post('/login', async (req, res) => {
   const { email, password } = req.body;
-
   try {
     const user = await User.findOne({ email, password });
-    if (!user) {
-      return res.send('⚠️ Invalid credentials.');
-    }
+    if (!user) return res.send('⚠️ Invalid credentials.');
 
-    // Save user info in session
     req.session.user = {
       fullname: user.fullname,
       specialization: user.specialization,
       email: user.email,
-      paid: false // ✅ track payment status
+      paid: false
     };
 
-    res.redirect('/dashboard.html');
+    res.send("✅ Login successful! Proceed to dashboard.");
   } catch (err) {
     console.error(err);
     res.status(500).send('❌ Error logging in.');
   }
 });
 
-
 // ✅ M-Pesa Daraja credentials
 const consumerKey = "zhjGgdGCVPb34PjCE2T0xkAcZpILEDzNAqEAmd34ym2iVTXv";
 const consumerSecret = "L4erYq0QnH4M3oBitGGA384Yp6VsFkbZH8GQ6WAyJHXfmwmh6w8dBlHcKAIxGC1B";
-const shortcode = "N/A";
-const passkey = "N/A"; 
-const callbackURL = "https://yourdomain.com/callback"; // your public endpoint
+const shortcode = "174379";
+const passkey = "bfb279f9aa9bdbcf158e97dd71a467cd2e0c893059b10f78e6b72ada1ed2c919";
+const callbackURL = "https://certification-portal-backend-6pno.onrender.com/callback"; // ✅ Render URL
 
 // Generate Access Token
 async function getAccessToken() {
@@ -141,9 +123,9 @@ app.post("/pay", async (req, res) => {
 
 // Callback route
 app.post("/callback", (req, res) => {
-  console.log("Callback received:", req.body);
+  console.log("Callback received:", JSON.stringify(req.body, null, 2));
 
-  const resultCode = req.body.Body.stkCallback.ResultCode;
+  const resultCode = req.body.Body?.stkCallback?.ResultCode;
   if (resultCode === 0) {
     console.log("✅ Payment successful!");
     if (req.session.user) req.session.user.paid = true;
@@ -154,26 +136,22 @@ app.post("/callback", (req, res) => {
   res.sendStatus(200);
 });
 
-// Certificate route (protected by payment)
+// Certificate route
 app.get('/certificate', (req, res) => {
   if (!req.session.user) return res.status(401).send("⚠️ Not logged in.");
   if (!req.session.user.paid) return res.status(402).send("⚠️ Please pay Ksh 150 to unlock certificate.");
 
   const { fullname, specialization } = req.session.user;
-  const date = new Date().toLocaleDateString('en-GB', {
-    day: 'numeric', month: 'long', year: 'numeric'
-  });
+  const date = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 0 });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', 'attachment; filename=certificate.pdf');
   doc.pipe(res);
 
-  // ✅ Background image
   doc.image(path.join(__dirname, 'assets/certbackground.png'),
     0, 0, { width: doc.page.width, height: doc.page.height });
 
-  // ✅ Overlay text
   doc.font('Times-Roman').fillColor('black');
   doc.fontSize(22).text(fullname, 0, 260, { align: 'center', underline: true });
   doc.fontSize(16).text("has successfully completed the training and assessment in", 0, 300, { align: 'center' });
@@ -185,6 +163,7 @@ app.get('/certificate', (req, res) => {
 });
 
 // Start server
-app.listen(3000, () => {
-  console.log('🚀 Server running on http://localhost:3000');
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log(`🚀 Server running on port ${PORT}`);
 });
